@@ -1,0 +1,16 @@
+diff --git a/.cargo/config.toml b/.cargo/config.toml
+index 59b2ba6b..d28ac769 100644
+--- a/.cargo/config.toml
++++ b/.cargo/config.toml
+@@ -47,9 +47,9 @@ rustflags = [
+ # macOS: use rust-lld (ld64.lld) for faster linking and enable ICF.
+ # ICF (Identical Code Folding) reduces binary size with negligible build time impact.
+ # Enabled everywhere that uses lld so we catch issues early.
++# Fork local: el enlazador del sistema, porque rust-lld no lee el SDK de macOS 27.
+ [target.'cfg(target_os = "macos")']
+-linker = "rust-lld"
+-rustflags = ["-Clink-arg=--icf=all"]
++rustflags = []
+ 
+ # Windows: statically link the CRT and opt into rust-lld for fast linking.
+ # rust-lld is not yet the default on Windows (tracking: rust-lang/rust#71520).

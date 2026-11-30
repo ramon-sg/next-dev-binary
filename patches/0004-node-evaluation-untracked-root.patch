@@ -1,0 +1,93 @@
+diff --git a/turbopack/crates/turbopack-node/src/evaluate.rs b/turbopack/crates/turbopack-node/src/evaluate.rs
+index 784b7e16..1fb85891 100644
+--- a/turbopack/crates/turbopack-node/src/evaluate.rs
++++ b/turbopack/crates/turbopack-node/src/evaluate.rs
+@@ -1,4 +1,4 @@
+-use std::{iter, process::ExitStatus, time::Duration};
++use std::{iter, path::PathBuf, process::ExitStatus, time::Duration};
+ 
+ use anyhow::{Result, bail};
+ use async_trait::async_trait;
+@@ -14,7 +14,7 @@ use turbo_tasks::{
+     resolve_strongly_consistent_and_take_and_apply_effects,
+ };
+ use turbo_tasks_env::{EnvMap, ProcessEnv};
+-use turbo_tasks_fs::{File, FileContent, FileSystemPath, to_sys_path};
++use turbo_tasks_fs::{DiskFileSystem, File, FileContent, FileSystemPath};
+ use turbopack_core::{
+     asset::AssetContent,
+     changed::content_changed,
+@@ -205,6 +205,16 @@ async fn create_evaluate_pool_assets_operation(
+     Ok(*assets)
+ }
+ 
++/// Fork local: como `to_sys_path`, pero sin registrar la dependencia con la raíz del sistema de
++/// archivos.
++pub(crate) async fn to_sys_path_untracked(path: FileSystemPath) -> Result<Option<PathBuf>> {
++    if let Some(fs) = ResolvedVc::try_downcast_type::<DiskFileSystem>(path.fs) {
++        let sys_path = (*fs).untracked().await?.to_sys_path(&path);
++        return Ok(Some(sys_path));
++    }
++    Ok(None)
++}
++
+ #[turbo_tasks::task_input]
+ #[derive(Clone, Copy, Hash, Debug, PartialEq, Eq, Encode, Decode)]
+ pub enum EnvVarTracking {
+@@ -237,9 +247,12 @@ pub async fn get_evaluate_pool(
+         entrypoint,
+     } = &*assets;
+ 
++    // Fork local: sin seguimiento. La raíz del proyecto no cambia dentro de una sesión, y con
++    // seguimiento una caché traída de otra carpeta invalida el pool y, con él, cada
++    // transformación de PostCSS.
+     let (Some(cwd), Some(entrypoint)) = (
+-        to_sys_path(cwd.clone()).await?,
+-        to_sys_path(entrypoint.clone()).await?,
++        to_sys_path_untracked(cwd.clone()).await?,
++        to_sys_path_untracked(entrypoint.clone()).await?,
+     ) else {
+         panic!("can only evaluate from a disk filesystem");
+     };
+diff --git a/turbopack/crates/turbopack-node/src/transforms/webpack.rs b/turbopack/crates/turbopack-node/src/transforms/webpack.rs
+index 4a380cbd..7ff1ca73 100644
+--- a/turbopack/crates/turbopack-node/src/transforms/webpack.rs
++++ b/turbopack/crates/turbopack-node/src/transforms/webpack.rs
+@@ -21,7 +21,6 @@ use turbo_tasks_fs::{
+     glob::{Glob, GlobOptions},
+     json::parse_json_with_source_context,
+     rope::Rope,
+-    to_sys_path,
+ };
+ use turbopack_core::{
+     asset::{Asset, AssetContent},
+@@ -65,7 +64,7 @@ use crate::{
+     embed_js::embed_file_path,
+     evaluate::{
+         EnvVarTracking, EvaluateContext, EvaluateEntries, EvaluatePool, EvaluationIssue,
+-        custom_evaluate, get_evaluate_entries, get_evaluate_pool,
++        custom_evaluate, get_evaluate_entries, get_evaluate_pool, to_sys_path_untracked,
+     },
+     execution_context::ExecutionContext,
+     format::FormattingMode,
+@@ -236,7 +235,10 @@ async fn webpack_loaders_executor(
+ async fn loader_path(cwd: &FileSystemPath, path: &str) -> Result<FileSystemPath> {
+     let fs = ResolvedVc::try_downcast_type::<DiskFileSystem>(cwd.fs)
+         .context("webpack loader working directory must be on a disk filesystem")?;
+-    fs.await?
++    // Fork local: sin seguimiento de la raíz, ver `to_sys_path_untracked`.
++    (*fs)
++        .untracked()
++        .await?
+         .try_from_sys_path_across_roots(fs, Path::new(path), cwd)
+         .await?
+         .with_context(|| format!("webpack loader path {path:?} is outside configured roots"))
+@@ -915,7 +917,7 @@ impl EvaluateContext for WebpackLoaderContext {
+ 
+                 if let Some(source) = resolved.await?.first_source() {
+                     // Always return absolute paths from the resolve function.
+-                    let path = to_sys_path(source.ident().await?.path.clone())
++                    let path = to_sys_path_untracked(source.ident().await?.path.clone())
+                         .await?
+                         .context("resolved path is not on a disk filesystem")?;
+                     let path = path.to_str().context("resolved path is not valid UTF-8")?;

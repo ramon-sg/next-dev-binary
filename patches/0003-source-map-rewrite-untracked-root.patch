@@ -1,0 +1,22 @@
+diff --git a/turbopack/crates/turbopack-core/src/source_map/utils.rs b/turbopack/crates/turbopack-core/src/source_map/utils.rs
+index 50267755..45ce4cfb 100644
+--- a/turbopack/crates/turbopack-core/src/source_map/utils.rs
++++ b/turbopack/crates/turbopack-core/src/source_map/utils.rs
+@@ -245,9 +245,14 @@ where
+     F: FnMut(&DiskFileSystem, &str) -> Result<String>,
+ {
+     let context_fs = context_path.fs;
+-    let context_fs = &*ResolvedVc::try_downcast_type::<DiskFileSystem>(context_fs)
+-        .context("Expected the chunking context to have a DiskFileSystem")?
+-        .await?;
++    // Fork local: lectura sin seguimiento. De acá solo sale el nombre del sistema de archivos
++    // (y, en el modo absoluto, su raíz, que no cambia dentro de una sesión). Con seguimiento,
++    // cada módulo queda dependiendo de la raíz del proyecto y una caché traída de otra carpeta
++    // regenera el código de todos.
++    let context_fs = &*(*ResolvedVc::try_downcast_type::<DiskFileSystem>(context_fs)
++        .context("Expected the chunking context to have a DiskFileSystem")?)
++    .untracked()
++    .await?;
+ 
+     let prefix = format!("{}///[{}]/", SOURCE_URL_PROTOCOL_STR, context_fs.name());
+ 
